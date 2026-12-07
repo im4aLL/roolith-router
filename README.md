@@ -171,7 +171,7 @@ $router->get('/admin/dashboard', function() {
 
 Legacy (BC): extend `Roolith\Route\Middleware` with `process(Request $request, Response $response): bool`. Return `true` to continue, `false` to block with `Invalid request` + `$status_code` (default 403). All-legacy routes keep the original loop.
 
-New-style (onion): implement `Roolith\Route\Interfaces\NextMiddlewareInterface` (`Roolith\Route\NextMiddleware` is a thin alias) with `process(Request $request, callable $next): mixed`. Order is registration order, outer group first: `M1-pre -> M2-pre -> handler -> M2-post -> M1-post`. Legacy entries inside a mixed chain act as gates. Not calling `$next` means the controller never runs.
+New-style (onion): extend `Roolith\Route\NextMiddleware` (or implement `Roolith\Route\Interfaces\NextMiddlewareInterface` directly) with `process(Request $request, callable $next): mixed`. Extending `NextMiddleware` provides `toResponse()`, `redirect()`, `json()`, `html()`, and `abort()` helpers plus `$status_code`. Order is registration order, outer group first: `M1-pre -> M2-pre -> handler -> M2-post -> M1-post`. Legacy entries inside a mixed chain act as gates. Not calling `$next` means the controller never runs.
 
 | Return | Meaning |
 | --- | --- |
@@ -184,28 +184,19 @@ New-style (onion): implement `Roolith\Route\Interfaces\NextMiddlewareInterface` 
 
 Notes: a returned `Response` status wins over `$status_code`; a handler `false` passed through is 200 empty, not a block; handlers must return values (echoes inside the chain are discarded); handlers may return a `Response` directly; the pipeline catches handler throws (legacy without middleware lets them bubble).
 ```php
-use Roolith\Route\Interfaces\NextMiddlewareInterface;
+use Roolith\Route\NextMiddleware;
 use Roolith\Route\Request;
-use Roolith\Route\Response;
 // Auth gate with header post-processing.
-final class AuthMiddleware implements NextMiddlewareInterface
+final class AuthMiddleware extends NextMiddleware
 {
     public function process(Request $request, callable $next): mixed
     {
-        if (/* session has user */ true) {
-            $result = $next($request);
-            if ($result instanceof Response) {
-                return $result->setHeader('X-Auth-Checked', '1');
-            }
-            $wrapped = new Response();
-            $wrapped->setHeader('X-Auth-Checked', '1');
-            $wrapped->renderBody((string) $result);
-            return $wrapped;
+        if (!/* session has user */ true) {
+            return $this->redirect('/login');
         }
-        $redirect = new Response();
-        $redirect->setStatusCode(302);
-        $redirect->redirect('/login');
-        return $redirect;
+
+        return $this->toResponse($next($request))
+            ->setHeader('X-Auth-Checked', '1');
     }
 }
 // CSRF gate: safe methods pass, bad token is 403 without running the controller.

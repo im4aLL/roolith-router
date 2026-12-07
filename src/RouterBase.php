@@ -182,8 +182,8 @@ abstract class RouterBase
      * and error cases return a vendor Response carrying status + headers +
      * pre-rendered body; successful handlers return their raw value
      * (string/array/Response/false/etc.) for the caller to emit. Handler
-     * Throwables bubble to the caller (legacy run() lets them bubble, the
-     * pipeline catch-all turns them into a single 500).
+     * Throwables bubble to the caller in both legacy run() and the next()
+     * pipeline.
      *
      * @param array $router Matched route.
      * @return mixed Handler raw value or vendor Response for redirects/errors.

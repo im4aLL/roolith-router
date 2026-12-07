@@ -6,8 +6,8 @@ use Roolith\Route\Request;
 /**
  * New-style middleware contract with next() chaining (onion model).
  *
- * Canonical contract: implement this interface. Roolith\Route\NextMiddleware
- * is a thin alias kept for backward compatibility.
+ * Canonical contract: implement this interface directly, or extend
+ * Roolith\Route\NextMiddleware for built-in response helpers.
  *
  * Implement this for gates that run code before the controller, call
  * $next($request), then optionally post-process the result. Legacy
@@ -24,7 +24,8 @@ use Roolith\Route\Request;
  * - true|null (without calling $next): continue chain automatically.
  * - Return value of $next($request): passthrough, optionally transformed.
  * - Handlers must return values: echoes inside the pipeline are discarded.
- * - Throwable from middleware or handler: single generic 500 via pipeline catch-all.
+ * - Throwable from middleware: single generic 500 via pipeline catch-all.
+ * - Throwable from downstream handler: bubbles to the caller.
  */
 interface NextMiddlewareInterface
 {

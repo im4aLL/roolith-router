@@ -53,7 +53,7 @@ class NextPassMiddleware implements NextMiddlewareInterface
     }
 }
 
-class NextAliasPassMiddleware implements NextMiddleware
+class NextAliasPassMiddleware extends NextMiddleware
 {
     public function process(Request $request, callable $next): mixed
     {
@@ -237,6 +237,18 @@ class NextThrowingController
     public function boom(): string
     {
         throw new RuntimeException('handler boom');
+    }
+}
+
+class NextCatchAndRethrowNewMiddleware implements NextMiddlewareInterface
+{
+    public function process(Request $request, callable $next): mixed
+    {
+        try {
+            return $next($request);
+        } catch (\Throwable) {
+            throw new RuntimeException('middleware replacement');
+        }
     }
 }
 
@@ -645,10 +657,41 @@ class NextMiddlewareTest extends TestCase
         $this->assertSame('Middleware Error', $output);
     }
 
-    public function testHandlerThrowInsidePipelineEmitsSingle500()
+    public function testHandlerThrowInsidePipelineBubblesUp()
     {
-        [$router, $response] = $this->routerFor('http://test.com/handler-throw');
+        [$router] = $this->routerFor('http://test.com/handler-throw');
         $router->get('/handler-throw', 'NextThrowingController@boom')->middleware(NextPassMiddleware::class);
+
+        $initialObLevel = ob_get_level();
+
+        try {
+            $router->run();
+            $this->fail('Expected RuntimeException to bubble out of Router::run()');
+        } catch (RuntimeException $e) {
+            $this->assertSame('handler boom', $e->getMessage());
+        } finally {
+            $this->assertSame($initialObLevel, ob_get_level());
+        }
+    }
+
+    public function testClosureHandlerThrowInMixedChainBubblesUp()
+    {
+        [$router] = $this->routerFor('http://test.com/closure-throw');
+        $router->get('/closure-throw', function () {
+            throw new RuntimeException('closure boom');
+        })->middleware(NextPassMiddleware::class)->middleware(NextLegacyAllow::class);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('closure boom');
+
+        $router->run();
+    }
+
+    public function testMiddlewareCatchingHandlerAndThrowingOwnExceptionEmitsSingle500()
+    {
+        [$router, $response] = $this->routerFor('http://test.com/middleware-replace');
+        $router->get('/middleware-replace', 'NextThrowingController@boom')
+            ->middleware(NextCatchAndRethrowNewMiddleware::class);
 
         $output = $this->runRouter($router);
 
@@ -666,5 +709,137 @@ class NextMiddlewareTest extends TestCase
         $this->assertSame(HttpResponseCode::MOVED_PERMANENTLY, $response->getStatusCode());
         $this->assertSame('/new', $response->getHeader('Location'));
         $this->assertSame('', $output);
+    }
+
+    public function testBaseNextMiddlewareToResponseAddsHeaderToStringAndArrayAndResponse()
+    {
+        $mw = new class extends NextMiddleware {
+            public function process(Request $request, callable $next): mixed
+            {
+                return $this->toResponse($next($request))
+                    ->setHeader('X-Auth-Checked', '1');
+            }
+        };
+
+        [$router1, $response1] = $this->routerFor('http://test.com/str');
+        $router1->get('/str', fn () => 'hello')->middleware($mw);
+        $this->assertSame('hello', $this->runRouter($router1));
+        $this->assertSame('1', $response1->getHeader('X-Auth-Checked'));
+
+        [$router2, $response2] = $this->routerFor('http://test.com/arr');
+        $router2->get('/arr', fn () => ['ok' => true])->middleware($mw);
+        $this->assertSame('{"ok":true}', $this->runRouter($router2));
+        $this->assertSame('1', $response2->getHeader('X-Auth-Checked'));
+        $this->assertSame('application/json; charset=UTF-8', $response2->getHeader('Content-Type'));
+
+        [$router3, $response3] = $this->routerFor('http://test.com/resp');
+        $router3->get('/resp', function () {
+            $r = new Response();
+            $r->setStatusCode(HttpResponseCode::CREATED)->renderBody('created');
+            return $r;
+        })->middleware($mw);
+        $this->assertSame('created', $this->runRouter($router3));
+        $this->assertSame(HttpResponseCode::CREATED, $response3->getStatusCode());
+        $this->assertSame('1', $response3->getHeader('X-Auth-Checked'));
+    }
+
+    public function testBaseNextMiddlewareRedirectHelper()
+    {
+        $mw = new class extends NextMiddleware {
+            public function process(Request $request, callable $next): mixed
+            {
+                return $this->redirect('/login');
+            }
+        };
+
+        [$router, $response] = $this->routerFor('http://test.com/secret');
+        $router->get('/secret', fn () => 'unreached')->middleware($mw);
+
+        $output = $this->runRouter($router);
+
+        $this->assertSame(HttpResponseCode::MOVED_TEMPORARILY, $response->getStatusCode());
+        $this->assertSame('/login', $response->getHeader('Location'));
+        $this->assertSame('', $output);
+    }
+
+    public function testBaseNextMiddlewareJsonHelperForArrayAndScalar()
+    {
+        $arrayMw = new class extends NextMiddleware {
+            public function process(Request $request, callable $next): mixed
+            {
+                return $this->json(['error' => 'Unauthorized'], HttpResponseCode::UNAUTHORIZED);
+            }
+        };
+
+        [$router1, $response1] = $this->routerFor('http://test.com/api');
+        $router1->get('/api', fn () => 'unreached')->middleware($arrayMw);
+
+        $output1 = $this->runRouter($router1);
+
+        $this->assertSame(HttpResponseCode::UNAUTHORIZED, $response1->getStatusCode());
+        $this->assertSame('application/json; charset=UTF-8', $response1->getHeader('Content-Type'));
+        $this->assertSame('{"error":"Unauthorized"}', $output1);
+
+        $scalarMw = new class extends NextMiddleware {
+            public function process(Request $request, callable $next): mixed
+            {
+                return $this->json('ok', HttpResponseCode::ACCEPTED);
+            }
+        };
+
+        [$router2, $response2] = $this->routerFor('http://test.com/scalar');
+        $router2->get('/scalar', fn () => 'unreached')->middleware($scalarMw);
+
+        $output2 = $this->runRouter($router2);
+
+        $this->assertSame(HttpResponseCode::ACCEPTED, $response2->getStatusCode());
+        $this->assertSame('application/json; charset=UTF-8', $response2->getHeader('Content-Type'));
+        $this->assertSame('"ok"', $output2);
+    }
+
+    public function testBaseNextMiddlewareHtmlAndAbortHelpers()
+    {
+        $htmlMw = new class extends NextMiddleware {
+            public function process(Request $request, callable $next): mixed
+            {
+                return $this->html('<b>hi</b>', HttpResponseCode::ACCEPTED);
+            }
+        };
+
+        [$router1, $response1] = $this->routerFor('http://test.com/html');
+        $router1->get('/html', fn () => 'unreached')->middleware($htmlMw);
+        $this->assertSame('<b>hi</b>', $this->runRouter($router1));
+        $this->assertSame(HttpResponseCode::ACCEPTED, $response1->getStatusCode());
+
+        $abortMw = new class extends NextMiddleware {
+            public function process(Request $request, callable $next): mixed
+            {
+                return $this->abort(HttpResponseCode::FORBIDDEN, 'Access denied');
+            }
+        };
+
+        [$router2, $response2] = $this->routerFor('http://test.com/abort');
+        $router2->get('/abort', fn () => 'unreached')->middleware($abortMw);
+        $this->assertSame('Access denied', $this->runRouter($router2));
+        $this->assertSame(HttpResponseCode::FORBIDDEN, $response2->getStatusCode());
+    }
+
+    public function testBaseNextMiddlewareStatusCodePropertyOnFalseBlock()
+    {
+        $mw = new class extends NextMiddleware {
+            public int $status_code = HttpResponseCode::UNAUTHORIZED;
+
+            public function process(Request $request, callable $next): mixed
+            {
+                return false;
+            }
+        };
+
+        [$router, $response] = $this->routerFor('http://test.com/blocked');
+        $router->get('/blocked', fn () => 'unreached')->middleware($mw);
+
+        $this->runRouter($router);
+
+        $this->assertSame(HttpResponseCode::UNAUTHORIZED, $response->getStatusCode());
     }
 }

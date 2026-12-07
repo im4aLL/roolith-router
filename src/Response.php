@@ -396,7 +396,7 @@ class Response
      * @param int $statusCode
      * @return $this
      */
-    public function errorJson(mixed $data = 'Something went wrong', int $statusCode = HttpResponseCode::INTERNAL_SERVER_ERROR): static
+    public function errorJson(mixed $data = ["error" => "Something went wrong"], int $statusCode = HttpResponseCode::INTERNAL_SERVER_ERROR): static
     {
         $this->setStatusCode($statusCode)->setHeaderJson();
 

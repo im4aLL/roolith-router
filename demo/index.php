@@ -1,10 +1,13 @@
 <?php
+
+use Demo\AnotherMiddleware;
 use Roolith\Route\Router;
 
 require_once __DIR__ . '/../vendor/autoload.php';
 require_once __DIR__ . '/Controller.php';
 require_once __DIR__ . '/AuthMiddleware.php';
 require_once __DIR__ . '/AnotherClass.php';
+require_once __DIR__ . '/AnotherMiddleware.php';
 
 function dd($var) {
     echo '<pre>';
@@ -13,7 +16,7 @@ function dd($var) {
 }
 
 $router = new Router([
-    'base_url' => 'http://localhost/roolith-router/demo/',
+    'base_url' => 'https://roolith-router.test/demo/',
     'view_dir' => __DIR__ . '/views',
     'use_di' => true,
 ]);
@@ -24,7 +27,7 @@ $router = new Router([
  */
 
 // $router->get('/', \Demo\Controller::class . '@index');
-$router->get('/{id}', \Demo\Controller::class . '@simpleIndex');
+$router->get('/{id}', \Demo\Controller::class . '@simpleIndex')->middleware(AnotherMiddleware::class);
 $router->get('/', \Demo\Controller::class . '@simpleIndex2');
 
 $router->get('/', function() {
@@ -133,7 +136,7 @@ $router->group(['middleware' => \Demo\AuthMiddleware::class, 'urlPrefix' => 'use
 
 $router->run();
 // dd($router->getRouteList());
-dd($router->formattedRouteList());
+//dd($router->formattedRouteList());
 
 // print_r($router->getUrlByName('controller.user', ['id' => 1]));
 //print_r($router->getUrlByName('user.test.simpleIndex2'));

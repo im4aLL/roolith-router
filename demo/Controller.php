@@ -12,11 +12,14 @@ class Controller
 
     public function index(): array
     {
-         return $this->anotherClass->test();
+        return $this->anotherClass->test();
     }
 
     public function simpleIndex(string $id): string
     {
+//        $errorTest = new TestError();
+//        $errorTest->print();
+        
         return 'Simple Index ' . $id;
     }
 

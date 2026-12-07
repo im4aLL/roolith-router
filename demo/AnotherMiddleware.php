@@ -1,17 +1,34 @@
 <?php
 namespace Demo;
 
-use Roolith\Route\HttpConstants\HttpResponseCode;
-use Roolith\Route\Middleware;
+use Roolith\Route\Interfaces\NextMiddlewareInterface;
 use Roolith\Route\Request;
 use Roolith\Route\Response;
 
-class AnotherMiddleware extends Middleware
+class AnotherMiddleware implements NextMiddlewareInterface
 {
-    public int $status_code = HttpResponseCode::UNAUTHORIZED;
+    private $isUserAuthorized = true;
 
-    public function process(Request $request, Response $response): bool
+    public function process(Request $request, callable $next): mixed
     {
-        return false;
+        if ($this->isUserAuthorized) {
+            $result = $next($request);
+            
+            if ($result instanceof Response) {
+                return $result->setHeader('X-Auth-Checked', '1');
+            }
+
+            $wrapped = new Response();
+            $wrapped->setHeader('X-Auth-Checked', '1');
+            $wrapped->renderBody((string) $result);
+
+            return $wrapped;
+        }
+
+        $response = new Response();
+        $response->errorResponse("You are not authorized");
+        // $redirect->redirect('/login');
+
+        return $response;
     }
 }

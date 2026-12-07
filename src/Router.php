@@ -704,8 +704,9 @@ class Router extends RouterBase implements RouterInterface
      * inside the chain is discarded, only the return value is emitted.
      * Only vendor Roolith\Route\Response is emitted directly; any other
      * object follows Response::body() semantics (JSON). The pipeline
-     * catch-all covers handler throws too (single generic 500), while legacy
-     * run() without middleware lets handler Throwables bubble.
+     * catch-all turns middleware Throwables into a single generic 500,
+     * while downstream handler Throwables bubble to the caller just like
+     * run() without middleware.
      *
      * @param array $router Matched route.
      * @param array<int, object> $instances Resolved middleware in order.
@@ -715,9 +716,16 @@ class Router extends RouterBase implements RouterInterface
     {
         $failedClass = null;
         $blocker = null;
+        $handlerException = null;
 
-        $finalHandler = function (Request $request) use ($router): mixed {
-            return $this->invokeRouteHandler($router);
+        $finalHandler = function (Request $request) use ($router, &$handlerException): mixed {
+            try {
+                return $this->invokeRouteHandler($router);
+            } catch (\Throwable $e) {
+                $handlerException = $e;
+
+                throw $e;
+            }
         };
 
         $next = $finalHandler;
@@ -812,6 +820,10 @@ class Router extends RouterBase implements RouterInterface
                 ob_end_clean();
             }
 
+            if ($e === $handlerException) {
+                throw $e;
+            }
+
             error_log('[Roolith Router] Middleware failed for ' . ($failedClass ?? 'chain') . ': ' . $this->sanitizeLogDetail($e->getMessage()));
             $html = $this->getViewHtmlByStatusCode(HttpResponseCode::INTERNAL_SERVER_ERROR, 'Middleware Error');
             $this->response->errorResponse($html, HttpResponseCode::INTERNAL_SERVER_ERROR);
@@ -883,8 +895,8 @@ class Router extends RouterBase implements RouterInterface
      * status + headers + pre-rendered body; successful handlers return their
      * raw value for outer middleware to post-process. Only vendor Response
      * is emitted directly; any other object follows Response::body()
-     * semantics (JSON). Throwables bubble to the pipeline catch-all as a
-     * single 500.
+     * semantics (JSON). Handler Throwables bubble to the caller; middleware
+     * Throwables are caught by the pipeline as a single 500.
      *
      * @param array $router Matched route.
      * @return mixed Handler raw value or vendor Response for redirects/errors.
